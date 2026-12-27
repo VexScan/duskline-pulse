@@ -20,7 +20,8 @@
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
 </defs></svg>
 <header><a class="brand" href="./" aria-label="Duskline Pulse"><i></i>DUSKLINE <b>PULSE</b></a>
-<button class="plain" id="install"><svg><use href="#download"/></svg>Install</button></header>
+<div class="between"><button class="quiet" id="preview">Preview alerts</button>
+<button class="plain" id="install"><svg><use href="#download"/></svg>Install</button></div></header>
 <main>
 <div class="intro"><div><div class="meta">RACE CONTROL &nbsp; / &nbsp; 01</div><h1>Overview</h1></div>
 <button id="connect" class="plain"><span class="dot"></span><span id="link">Connect</span></button></div>
@@ -55,10 +56,17 @@
 <form id="pair"><div class="between"><h2>Connect Pulse</h2><button class="close" type="button" aria-label="Close">×</button></div>
 <p>Use your private Pulse monitor. No Roblox password is needed.</p>
 <label id="hostField">Worker URL<input type="url" id="host" placeholder="https://duskline-pulse.you.workers.dev" autocomplete="off" required></label>
-<label>Owner key<input type="password" id="key" autocomplete="off" minlength="24" required placeholder="Your Cloudflare OWNER_KEY"></label>
+<label>Owner key<input type="password" id="key" autocomplete="off" minlength="24" autocorrect="off" autocapitalize="none" spellcheck="false" required placeholder="Your Cloudflare OWNER_KEY"></label>
+<label class="remember" id="rememberRow"><input type="checkbox" id="remember">Remember this device for 90 days</label>
 <p id="problem" role="alert"></p><button class="primary" id="pairBtn">Connect dashboard</button>
-<p class="foot">Your key stays in this session. Notifications keep working when you close the app.</p>
+<p class="foot" id="sessionHint">Use on a private device. Lock dashboard signs this device out. Your owner key is never saved in the browser.</p>
 <a href="https://github.com/VexScan/duskline-pulse#setup" rel="noopener noreferrer" target="_blank">First time? Set up your monitor ↗</a></form>
+</dialog>
+<dialog id="samples">
+<div class="between"><h2>Alert preview</h2><button class="close" aria-label="Close">×</button></div>
+<p class="foot">Sample notifications only · No changes to your stats</p>
+<div class="sample" role="status"><img src="./touch.png" width="44" height="44" alt=""><div><small>DUSKLINE PULSE &nbsp; · &nbsp; NOW</small><b id="sampleTitle"></b><div id="sampleText"></div></div></div>
+<div class="between"><button id="sampleSale">Sale</button><button id="sampleCCU">CCU target</button></div>
 </dialog>
 <dialog id="help"><div class="between"><h2>Install Pulse</h2><button class="close" aria-label="Close">×</button></div>
 <p><b>iPhone or iPad</b><br>Open this page in Safari. Tap Share, then Add to Home Screen. Launch Pulse from its icon to allow notifications. Requires iOS or iPadOS 16.4 or later.</p>

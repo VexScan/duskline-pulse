@@ -4,12 +4,22 @@ import {send,validSub,createKeys} from './push.js'
 
 const reply=(data,code=200)=>Response.json(data,{status:code,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 const error=(message,code=400)=>reply({error:message},code)
-const routes=['status','settings','subscribe','remove','test','ingest']
+const routes=['status','settings','subscribe','remove','test','ingest','remember','logout']
+const cookieName='__Host-duskline'
+const ttl=90*86400
+function sessionCookie(id=''){
+  return cookieName+'='+id+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+(id?ttl:0)
+}
 const enc=new TextEncoder()
 async function hash(input){
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(input))),x=>x.toString(16).padStart(2,'0')).join('')
 }
 export default {
+  async scheduled(event,env){
+    const worker=env.PULSE.get(env.PULSE.idFromName('duskline'))
+    const response=await worker.fetch('https://pulse/poll',{method:'POST',body:'{}'})
+    if(!response.ok)throw Error('Roblox polling failed')
+  },
   async fetch(req,env){
     const url=new URL(req.url)
     if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(req)
@@ -22,7 +32,15 @@ export default {
       const key=route==='ingest'?env.GAME_KEY:env.OWNER_KEY
       if(!key||key.length<24||env.GAME_KEY===env.OWNER_KEY)return error('Set distinct secrets of at least 24 characters in the Worker settings.',503)
       const provided=req.headers.get('Authorization')||''
-      if(!crypto.subtle.timingSafeEqual(enc.encode(await hash(provided)),enc.encode(await hash('Bearer '+key))))return error('Check your connection key.',401)
+      const firstParty=origin===url.origin
+      const authenticated=crypto.subtle.timingSafeEqual(enc.encode(await hash(provided)),enc.encode(await hash('Bearer '+key)))
+      const cookie=firstParty&&req.headers.get('Cookie')?.split(';').map(c=>c.trim()).find(c=>c.startsWith(cookieName+'='))?.slice(cookieName.length+1)
+      if((route==='remember'||route==='logout')&&!firstParty)return error('Use your private Pulse address to remember a device.',403)
+      const headers={}
+      if(!authenticated){
+        if(provided||route==='ingest'||route==='remember'||!cookie||!/^[a-f0-9-]{72}$/.test(cookie))return error('Check your owner key.',401)
+        headers['X-Session']=await hash(key+':'+cookie)
+      }
       if(!req.headers.get('Content-Type')?.startsWith('application/json')||Number(req.headers.get('Content-Length'))>6000)return error('Invalid body')
       const raw=await req.text()
       if(raw.length>6000)return error('Body too large',413)
@@ -30,11 +48,12 @@ export default {
       try{payload=JSON.parse(raw)}catch{return error('Invalid request')}
       if(!payload||typeof payload!=='object')return error('Invalid request')
       const id=env.PULSE.idFromName('duskline')
-      return env.PULSE.get(id).fetch('https://pulse/'+route,{method:'POST',body:raw})
+      return env.PULSE.get(id).fetch('https://pulse/'+route,{method:'POST',body:raw,headers})
     }
     let res
     try{res=await response()}catch{res=error('Monitor temporarily unavailable.',503)}
     const out=new Response(res.body,res)
+    if(origin===url.origin&&(route==='logout'||(!req.headers.has('Authorization')&&res.status===401)))out.headers.set('Set-Cookie',sessionCookie())
     if(origin){
       out.headers.set('Access-Control-Allow-Origin',origin)
       out.headers.set('Access-Control-Allow-Methods','POST, OPTIONS')
@@ -46,6 +65,7 @@ export default {
 }
 
 export class Pulse extends DurableObject {
+  polling=null
   constructor(ctx,env){
     super(ctx,env)
     this.sql=ctx.storage.sql
@@ -59,8 +79,53 @@ export class Pulse extends DurableObject {
   exec(sql,...args){return this.sql.exec(sql,...args).toArray()}
   store(k,v){this.exec('INSERT OR REPLACE INTO kv VALUES(?,?)',k,JSON.stringify(v))}
   load(k){return JSON.parse(this.exec('SELECT value FROM kv WHERE k=?',k)[0]?.value??'null')}
+  async poll(){
+    if(this.polling)return this.polling
+    const now=Date.now(),s=this.load('state')||empty()
+    if(snapshot(s,now).bridge||now-(s.publicAt||0)<48000||now-(this.lastAttempt||0)<15000)return
+    this.lastAttempt=now
+    this.polling=(async()=>{
+      const res=await fetch('https://games.roblox.com/v1/games?universeIds=10788984436',{
+        headers:{Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(5200)})
+      if(!res.ok)throw Error('Roblox unavailable')
+      const game=(await res.json()).data?.find(g=>g.id===10788984436)
+      if(!Number.isSafeInteger(game?.playing)||game.playing<0)throw Error('Missing player total')
+      const state=this.load('state')||empty(),time=Date.now()
+      if(snapshot(state,time).bridge)return
+      const alert=apply(state,{type:'public',players:game.playing},time)
+      const phone=this.load('phone')
+      this.ctx.storage.transactionSync(()=>{
+        this.store('state',state)
+        if(alert&&phone)this.exec('INSERT INTO pending VALUES(?,?,0)',alert.id,JSON.stringify(alert))
+      })
+      if(alert&&phone){
+        await this.ctx.storage.setAlarm(time+15000)
+        this.ctx.waitUntil(this.deliver(alert,phone,this.load('keys'),0))
+      }
+    })()
+    try{await this.polling}finally{this.polling=null}
+  }
   async fetch(req){
     const route=new URL(req.url).pathname.slice(1), p=await req.json()
+    const sid=req.headers.get('X-Session')
+    const valid=()=>!sid||(this.load('sessions')||[]).some(s=>s.id===sid&&Date.now()<s.until)
+    if(!valid())return error('Sign in again to connect this device.',401)
+    if(route==='logout'){
+      if(sid)this.store('sessions',(this.load('sessions')||[]).filter(s=>s.id!==sid))
+      return reply({ok:true})
+    }
+    if(route==='status'||route==='poll'||route==='remember'){
+      try{await this.poll()}catch{if(route==='poll')return error('No public sample',503)}
+      if(route==='poll')return reply({ok:true})
+      if(!valid())return error('Device signed out.',401)
+    }
+    let issued
+    if(route==='remember'){
+      issued=crypto.randomUUID()+crypto.randomUUID()
+      const id=await hash(this.env.OWNER_KEY+':'+issued)
+      const kept=(this.load('sessions')||[]).filter(s=>s.until>Date.now()).slice(-5)
+      this.store('sessions',[...kept,{id,until:Date.now()+ttl*1000}])
+    }
     if(route==='ingest'&&!validEvent(p))return error('Invalid event')
     const eventId=route==='ingest'&&p.type!=='beat'?await hash(p.type+':'+p.id):null
     const now=Date.now(),state=this.load('state')||empty(),keys=this.load('keys'),sub=this.load('phone')
@@ -100,8 +165,10 @@ export class Pulse extends DurableObject {
       if(status<200||status>299)return error('Push service declined the test. Reconnect this phone.',502)
     }
     const active=this.load('phone')
-    return reply({...snapshot(state,now),publicKey:keys.publicKey,gameConfigured:!!this.env.GAME_KEY&&this.env.GAME_KEY.length>=24,
+    const result=reply({...snapshot(state,now),publicKey:keys.publicKey,gameConfigured:!!this.env.GAME_KEY&&this.env.GAME_KEY.length>=24,
       active:!!active&&p.endpoint===active.endpoint,paired:!!active})
+    if(issued)result.headers.set('Set-Cookie',sessionCookie(issued))
+    return result
   }
   drop(sub){
     if(sub&&this.load('phone')?.endpoint!==sub.endpoint)return

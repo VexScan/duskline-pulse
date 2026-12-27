@@ -73,6 +73,16 @@ dialog input{background:#0d1016;width:100%;padding:13px;margin-top:6px;border-ra
 dialog a{display:block;margin-top:15px;color:#ffae7e;font-size:14px}
 #problem,.error{color:#ffaaa3}
 .close{font-size:22px;width:40px}
+.remember{display:flex;align-items:center;gap:10px;min-height:42px;cursor:pointer}
+.remember input{margin:0;width:20px;height:20px;accent-color:var(--orange)}
+.sample{background:linear-gradient(120deg,#3e3029,#282a32);display:flex;align-items:center;gap:12px;margin:20px 0;padding:16px;border-radius:18px;overflow-wrap:anywhere;font-size:14px}
+.sample img{border-radius:12px}
+.sample small{color:#ffd2b5;font-size:11px;letter-spacing:1px;margin:0 0 4px}
+.sample b{display:block;font-size:16px}
+#samples .between:last-child button{flex:1}
+#samples button[aria-pressed=true]{background:var(--orange);color:#211007}
+#notice a,footer a{color:#ffb57f}
+@media(max-width:480px){header{height:auto;min-height:64px;flex-wrap:wrap;padding:8px 0}header .between{gap:6px}#install{padding:6px 9px}#install svg{display:none}#preview{font-size:12px}.brand{font-size:14px}}
 @media(max-width:760px){
  main{grid-template-columns:100%;gap:14px}
  header{height:64px}

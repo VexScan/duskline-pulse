@@ -33,27 +33,38 @@ function prune(s,now){
   return total
 }
 export function snapshot(s,now){
-  const ccu=prune(s,now)
-  return {ccu,lastBeat:s.lastBeat,live:!!s.lastBeat&&now-s.lastBeat<=95000,
+  const connected=prune(s,now)
+  const bridge=!!s.lastBeat&&now-s.lastBeat<=95000
+  const publicCCU=!bridge&&!!s.publicAt&&now-s.publicAt<=175000
+  const ccu=publicCCU?s.publicPlayers:connected
+  return {ccu,lastBeat:s.lastBeat,live:bridge||publicCCU,bridge,source:bridge?'servers':publicCCU?'roblox':'waiting',
+    lastSample:bridge?s.lastBeat:s.publicAt||s.lastBeat,
     servers:Object.values(s.jobs).filter(j=>j.players>0).length,
     samples:s.samples.filter(row=>now-row[0]<3600000),recent:s.recent,settings:s.settings,
     count:s.count,dayRobux:s.dayRobux,peak:s.peak}
 }
 // This runs serially in one Durable Object. Each server reports its own population.
 export function apply(s,e,now){
-  const before=prune(s,now)
+  const current=snapshot(s,now)
   const alert={at:now,type:e.type,id:crypto.randomUUID()}
-  if(e.type==='beat'){
-    const prior=s.jobs[e.job]
-    if(prior&&prior.seq>=e.seq)return
-    s.jobs[e.job]={players:e.players,seq:e.seq,time:now}
-    const n=before+e.players-(prior?.players||0)
-    s.lastBeat=now;s.peak=Math.max(s.peak,n)
+  if(e.type==='beat'||e.type==='public'){
+    if(e.type==='public'){
+      if(current.bridge||!int(e.players,0,100000000)||now<=(s.publicAt||0))return
+      s.publicAt=now;s.publicPlayers=e.players
+    }else{
+      const prior=s.jobs[e.job]
+      if(prior&&prior.seq>=e.seq)return
+      s.jobs[e.job]={players:e.players,seq:e.seq,time:now}
+      s.lastBeat=now
+    }
+    const n=snapshot(s,now).ccu
+    s.peak=Math.max(s.peak,n)
     const bucket=Math.floor(now/60000)*60000
     if(s.samples.at(-1)?.[0]===bucket)s.samples.at(-1)[1]=Math.max(n,s.samples.at(-1)[1])
     else s.samples.push([bucket,n])
     if(s.samples.length>60)s.samples.shift()
-    if(!(s.settings.ccu&&before<s.settings.threshold&&n>=s.settings.threshold))return
+    if(e.type==='public'&&!current.live)return
+    if(!(s.settings.ccu&&current.ccu<s.settings.threshold&&n>=s.settings.threshold))return
     alert.type='ccu';alert.title=n+' playing now';alert.body='Duskline reached your '+s.settings.threshold+' CCU target.'
   } else {
     s.count++

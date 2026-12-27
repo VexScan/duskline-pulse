@@ -18,7 +18,7 @@ export async function send(keys,sub,alert,transport=fetch){
   if(!validSub(sub))return 400
   const payload=await buildPushPayload({data:alert,options:{ttl:alert.type==='ccu'?300:3600,urgency:'high'}},sub,
     {subject:'https://github.com/VexScan/duskline-pulse',privateKey:keys.privateJWK.d,publicKey:keys.publicKey})
-  const res=await transport(sub.endpoint,{...payload,redirect:'error',signal:AbortSignal.timeout(6500)})
+  const res=await transport(sub.endpoint,{...payload,redirect:'manual',signal:AbortSignal.timeout(6500)})
   await res.body?.cancel()
   return res.status
 }

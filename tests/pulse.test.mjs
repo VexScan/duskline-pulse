@@ -3,6 +3,28 @@ import assert from 'node:assert/strict'
 import {empty,snapshot,apply,configure,validEvent} from '../worker/model.js'
 import {send,createKeys,validSub} from '../worker/push.js'
 
+test('Public CCU fills a missing bridge without double counting or retrospective alerts',()=>{
+  const s=empty(), now=Date.now()
+  const sample=(players,dt)=>apply(s,{type:'public',players},now+dt)
+  assert.equal(sample(23,0),undefined)
+  assert.equal(snapshot(s,now).source,'roblox')
+  assert.equal(snapshot(s,now).ccu,23)
+  assert.equal(snapshot(s,now).lastBeat,0)
+  assert.equal(sample(12,60000),undefined)
+  assert.equal(sample(15,120000).title,'15 playing now')
+  assert.equal(sample(16,180000),undefined)
+  assert.equal(apply(s,{type:'beat',job:'server',seq:1,players:17},now+185000),undefined)
+  assert.equal(sample(60,190000),undefined)
+  assert.equal(snapshot(s,now+190001).ccu,17)
+  assert.equal(snapshot(s,now+190001).source,'servers')
+  assert.equal(snapshot(s,now+420000).live,false)
+  assert.equal(sample(21,430000),undefined)
+  assert.equal(snapshot(s,now+430000).ccu,21)
+  assert.equal(s.count,0)
+  assert.equal(s.recent.length,1)
+  assert.equal(validEvent({type:'public',players:15}),false)
+})
+
 test('Only a new crossing alerts. Counts come from all fresh servers.',()=>{
  const state=empty(),t=Date.now()
  const ping=(n,seq,id=1,ms=10)=>apply(state,{type:'beat',job:'server'+id,players:n,seq},t+ms)
