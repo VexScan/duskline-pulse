@@ -31,12 +31,24 @@
 <div class="meta">Playing now</div>
 <div class="metric"><strong id="count">—</strong><span>CCU</span></div>
 <div class="dim" id="servers">Waiting for game data</div>
-<svg id="chart" viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="Peak player count each minute for the last hour">
+<div class="between chartTop"><span id="bucket">1 min peaks</span><div id="ranges" role="group" aria-label="Chart time range">
+<button data-range="1h" aria-pressed="true">1h</button>
+<button data-range="12h" aria-pressed="false">12h</button>
+<button data-range="1d" aria-pressed="false">1d</button>
+<button data-range="1w" aria-pressed="false">1w</button>
+</div></div>
+<div id="plot" tabindex="0" role="slider" aria-label="Player history, use arrow keys to inspect peaks" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+<svg id="chart" viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true">
 <defs><linearGradient id="tint" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#ff813b" stop-opacity=".4"/><stop offset="1" stop-color="#ff813b" stop-opacity="0"/></linearGradient></defs>
 <path d="M0 18H600M0 61H600M0 102H600" fill="none" stroke="#ffffff18" stroke-dasharray="4 5"/>
 <path id="fill" fill="url(#tint)"/><path id="trace" stroke="#ff853f" fill="none" stroke-width="3" vector-effect="non-scaling-stroke"/><circle id="head" r="5" fill="#ffcf90" visibility="hidden"/>
 </svg>
-<div class="between dim"><span>60 min ago</span><span>Now</span></div>
+<div id="markers" aria-hidden="true"></div>
+<div id="probe" hidden></div><div id="dot" hidden></div>
+<div id="tooltip" hidden><b id="tipValue"></b><span id="tipTime"></span></div>
+<span id="noReadings">Connect to see history</span>
+</div>
+<div class="between dim"><span id="since">1 hour ago</span><span>Now</span></div>
 <div class="stats"><div>Peak CCU<strong id="peak">—</strong></div><div>Sales<strong id="sales">—</strong></div><div>Product R$<strong id="robux">—</strong></div></div>
 <p class="foot">Today in UTC · R$ excludes passes and reflects gross spend.</p>
 </section>
@@ -57,9 +69,9 @@
 <p>Use your private Pulse monitor. No Roblox password is needed.</p>
 <label id="hostField">Worker URL<input type="url" id="host" placeholder="https://duskline-pulse.you.workers.dev" autocomplete="off" required></label>
 <label>Owner key<input type="password" id="key" autocomplete="off" minlength="24" autocorrect="off" autocapitalize="none" spellcheck="false" required placeholder="Your Cloudflare OWNER_KEY"></label>
-<label class="remember" id="rememberRow"><input type="checkbox" id="remember">Remember this device for 90 days</label>
+<label class="remember" id="rememberRow"><input type="checkbox" id="remember">Remember this device</label>
 <p id="problem" role="alert"></p><button class="primary" id="pairBtn">Connect dashboard</button>
-<p class="foot" id="sessionHint">Use on a private device. Lock dashboard signs this device out. Your owner key is never saved in the browser.</p>
+<p class="foot" id="sessionHint">Stays signed in as you use Pulse. Lock dashboard signs this device out. Use only on a private device.</p>
 <a href="https://github.com/VexScan/duskline-pulse#setup" rel="noopener noreferrer" target="_blank">First time? Set up your monitor ↗</a></form>
 </dialog>
 <dialog id="samples">

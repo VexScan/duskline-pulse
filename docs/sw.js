@@ -1,6 +1,6 @@
 const scope=self.registration.scope
 const prefix='duskline-pulse-'+new URL(scope).pathname
-const cache=prefix+'-v2'
+const cache=prefix+'-v3'
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const c=await caches.open(cache)
   await c.addAll(['./','./style.css','./app.js','./icon.svg','./touch.png','./icon.png','./manifest.webmanifest','./circuit.svg'])

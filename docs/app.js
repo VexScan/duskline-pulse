@@ -4,16 +4,21 @@ const num=n=>Number(n).toLocaleString()
 const hostPage=location.hostname.endsWith('.github.io')
 const iphone=/iPad|iPhone|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone
-let root=hostPage?localStorage.getItem('dusklineHost')||'':location.origin
+function savedHost(){
+  try{
+    const url=new URL(localStorage.getItem('dusklineHost')||'')
+    if(url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&url.hostname.endsWith('.workers.dev'))return url.origin
+  }catch{}
+  return ''
+}
+let root=hostPage?savedHost():location.origin
 let token='', reg, device, data, dirty=false, busy=false, installPrompt
 const remembered=Symbol('saved session')
 const timedSignal=()=>typeof AbortSignal.timeout==='function'?AbortSignal.timeout(14000):undefined
 $('host').value=root
 $('hostField').hidden=!hostPage
 $('host').required=hostPage
-$('rememberRow').hidden=hostPage
-if(hostPage)$('sessionHint').textContent='For a 90-day sign-in on iPhone, open your private Worker URL directly in Safari and add it to your Home Screen.'
-$('remember').checked=!hostPage&&!!installed
+$('remember').checked=!!installed
 function sample(ccu){
   const n=Math.min(1000000,Math.max(1,Math.floor(Number($('target').value)||15)))
   $('sampleTitle').textContent=ccu?n+' playing now':'Victory Pass Gold'
@@ -48,25 +53,99 @@ function setup(){
   $('setup').showModal()
 }
 $('connect').onclick=()=>token?refresh():setup()
-function graph(samples){
-  const now=Math.floor(Date.now()/60000)*60000
-  const max=Math.max(1,...samples.map(s=>s[1]))
-  let line='',area='',last
-  for(const [t,value] of samples){
-    if(now-t>=3600000||t>now+60000)continue
-    const x=Math.min(596,596-(now-t)/60000*10),y=102-value*91/max
-    if(!last||t-last.t>60000){
-      if(last)area+=' L'+last.x+' 109Z'
-      line+=' M'+x+' '+y
-      area+=' M'+x+' 109 L'+x+' '+y
-    }else{line+=' L'+x+' '+y;area+=' L'+x+' '+y}
-    last={x,y,t}
+const periods={'1h':[60,1,'1 hour'],'12h':[720,3,'12 hours'],'1d':[1440,5,'1 day'],'1w':[10080,30,'1 week']}
+let range='1h',points=[],index=-1,viewVersion=0
+const plot=$('plot'),tip=$('tooltip')
+const fmt=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+function hidePoint(){
+  tip.hidden=$('probe').hidden=$('dot').hidden=true;index=-1
+}
+function readPoint(i){
+  const p=points[i]
+  if(!p)return hidePoint()
+  index=i
+  const when=fmt.format(p.t),label=num(p.value)+' CCU'
+  plot.setAttribute('aria-valuenow',String(i))
+  plot.setAttribute('aria-valuetext',label+' on '+when)
+  $('tipValue').textContent=label;$('tipTime').textContent=when
+  tip.hidden=$('probe').hidden=$('dot').hidden=false
+  const x=p.x/600*plot.clientWidth
+  $('dot').style.top=p.y/110*100+'%'
+  $('dot').style.left=$('probe').style.left=x+'px'
+  const left=x>plot.clientWidth/2?x-tip.offsetWidth-14:x+14
+  tip.style.left=Math.max(0,Math.min(plot.clientWidth-tip.offsetWidth,left))+'px'
+}
+function inspectPoint(e){
+  if(!points.length)return
+  const rect=plot.getBoundingClientRect(),x=(e.clientX-rect.left)*600/rect.width
+  let best=0
+  for(let i=1;i<points.length;i++)if(Math.abs(points[i].x-x)<Math.abs(points[best].x-x))best=i
+  readPoint(best)
+}
+plot.onpointermove=plot.onpointerdown=inspectPoint
+plot.onpointerleave=e=>{if(e.pointerType!=='touch')hidePoint()}
+plot.onblur=hidePoint
+plot.onfocus=()=>{if(points.length&&index<0)readPoint(points.length-1)}
+plot.onkeydown=e=>{
+  if(e.key==='Escape')return hidePoint()
+  const i=index<0?points.length-1:index
+  const next={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:points.length-1}[e.key]
+  if(next!==undefined&&points.length){e.preventDefault();readPoint(Math.min(points.length-1,Math.max(0,next)))}
+}
+document.addEventListener('pointerdown',e=>{if(!plot.contains(e.target))hidePoint()})
+function graph(value){
+  const [duration,bin,period]=periods[range]
+  const samples=value?.history?.range===range?value.history.points:range==='1h'?value?.samples||[]:[]
+  const now=Math.max(Date.now(),samples.at(-1)?.[0]||0)
+  const high=Math.max(1,...samples.map(s=>s[1]))
+  const selected=points[index]?.t
+  hidePoint()
+  points=samples.map(([t,v])=>({t,value:v,x:Math.max(4,596-(now-t)*592/(duration*60000)),y:101-v*89/high}))
+  $('since').textContent=period+' ago'
+  $('bucket').textContent=bin+' min peaks'
+  $('noReadings').hidden=points.length>0
+  $('noReadings').textContent=!value?'Connect to see history':value.history?.range!==range?'Loading history…':'No readings for this period'
+  for(const b of $('ranges').children)b.setAttribute('aria-pressed',String(b.dataset.range===range))
+  plot.setAttribute('aria-valuemax',String(Math.max(points.length-1,0)))
+  plot.setAttribute('aria-valuenow',String(Math.max(points.length-1,0)))
+  const end=points.at(-1)
+  plot.setAttribute('aria-valuetext',end?num(end.value)+' CCU on '+fmt.format(end.t):'No history')
+  const groups=[]
+  for(const p of points){
+    const last=groups.at(-1)?.at(-1),span=bin*60000
+    if(!last||Math.floor(p.t/span)-Math.floor(last.t/span)>1)groups.push([])
+    groups.at(-1).push(p)
   }
-  if(last)area+=' L'+last.x+' 109Z'
-  $('trace').setAttribute('d',line)
-  $('fill').setAttribute('d',area)
-  $('head').setAttribute('visibility',last?'visible':'hidden')
-  if(last){$('head').setAttribute('cx',last.x);$('head').setAttribute('cy',last.y)}
+  let line='',area=''
+  $('markers').replaceChildren()
+  for(const g of groups){
+    const path='M'+g.map(p=>p.x.toFixed(2)+' '+p.y.toFixed(2)).join(' L')
+    line+=path
+    area+=path+' L'+g.at(-1).x+' 109 L'+g[0].x+' 109 Z'
+    if(g.length===1){
+      const dot=document.createElement('i')
+      dot.style.left=g[0].x/6+'%';dot.style.top=g[0].y/110*100+'%';$('markers').append(dot)
+    }
+  }
+  $('trace').setAttribute('d',line);$('fill').setAttribute('d',area)
+  $('head').setAttribute('visibility',end?'visible':'hidden')
+  if(end){$('head').setAttribute('cx',end.x);$('head').setAttribute('cy',end.y)}
+  if(selected!==undefined)readPoint(points.findIndex(p=>p.t===selected))
+}
+$('ranges').onclick=async e=>{
+  const next=e.target.dataset.range
+  if(!periods[next]||next===range||busy)return
+  const previous=range,version=++viewVersion,session=token
+  hidePoint();range=next;graph(data)
+  if(!data||!token)return
+  try{
+    const result=await call('status')
+    if(version===viewVersion&&session===token)render(result)
+  }catch{
+    if(version===viewVersion&&session===token){
+      range=previous;graph(data);note('Could not load that period. Try again.')
+    }
+  }
 }
 function activity(items){
   const box=$('feed')
@@ -103,14 +182,17 @@ function render(value){
   $('link').textContent=!data?'Connect':data.source==='roblox'?'Roblox':data.live?'Live':'Waiting'
   $('connect').classList.toggle('live',!!data?.live)
   $('count').textContent=data?.live?num(data.ccu):'—'
-  $('servers').textContent=!data?'Private monitor · connect to view':data.source==='roblox'?'Roblox player count · updates about once a minute':data.live?data.servers+' active server'+(data.servers===1?'':'s'):data.lastSample?'Last report '+new Date(data.lastSample).toLocaleTimeString():'Checking Roblox player count…'
+  const count=data?.servers,plural=count===1?'':'s'
+  $('servers').textContent=!data?'Private monitor · connect to view':data.source==='roblox'?
+    (Number.isInteger(count)?num(count)+(data.partial?'+':'')+' active public server'+plural:'Public server count unavailable')+' · Roblox':
+    data.live?num(count)+' reporting server'+plural:data.lastSample?'Last report '+new Date(data.lastSample).toLocaleTimeString():'Checking Roblox player count…'
   $('peak').textContent=data?num(data.peak):'—'
   const haveSales=data&&(data.lastBeat||data.count||data.bridge)
   $('sales').textContent=haveSales?num(data.count):'—'
   $('robux').textContent=haveSales?num(data.dayRobux):'—'
   $('lock').hidden=!data
   $('updated').textContent=data?'Updated '+new Date().toLocaleTimeString():'DUSKLINE PULSE'
-  graph(data?.samples||[]);activity(data?.recent||[])
+  graph(data);activity(data?.recent||[])
   if(data&&!dirty){
     $('target').value=data.settings.threshold
     $('saleToggle').checked=data.settings.sales
@@ -132,8 +214,8 @@ async function call(action,body={},auth=token){
   const headers={'Content-Type':'application/json'}
   if(auth!==remembered)headers.Authorization='Bearer '+auth
   const res=await fetch(root+'/api/'+action,{method:'POST',headers,
-    redirect:'error',credentials:hostPage?'omit':'same-origin',cache:'no-store',signal:timedSignal(),
-    body:JSON.stringify({endpoint:device?.endpoint,...body})})
+    redirect:'error',credentials:'include',cache:'no-store',signal:timedSignal(),
+    body:JSON.stringify({range,endpoint:device?.endpoint,...body})})
   const json=await res.json().catch(()=>({}))
   if(!res.ok||(!json.settings&&action!=='logout'))throw Object.assign(new Error(json.error||'Check the Worker address and connection.'),{status:res.status})
   return json
@@ -141,8 +223,8 @@ async function call(action,body={},auth=token){
 async function refresh(){
   if(!token)return setup()
   if(busy)return
-  const current=token
-  try{const s=await call('status');if(current===token&&!busy)render(s)}
+  const current=token,version=viewVersion
+  try{const s=await call('status');if(current===token&&version===viewVersion&&!busy)render(s)}
   catch(e){
     if(current!==token)return
     if(e.status===401){token='';dirty=false;render(null);note('Sign in again to connect this device.')}
@@ -164,18 +246,20 @@ $('pair').onsubmit=async e=>{
       if(dest.protocol!=='https:'||dest.port||dest.username||dest.password||!dest.hostname.endsWith('.workers.dev'))throw new Error('Use the HTTPS workers.dev address from your own Cloudflare account.')
       root=dest.origin
     }
-    const persist=!hostPage&&$('remember').checked
+    const persist=$('remember').checked
     const entered=$('key').value.trim()
     const next=await call(persist?'remember':'status',{},entered)
+    let saved=persist
     if(persist){
       try{await call('status',{},remembered)}
-      catch{throw Error('Could not save your session. Try again with Remember unchecked, or open Pulse directly from your Home Screen.')}
+      catch{saved=false}
     }
-    token=persist?remembered:entered
+    token=saved?remembered:entered
     $('key').value=''
-    if(hostPage)localStorage.setItem('dusklineHost',root)
+    if(hostPage)try{localStorage.setItem('dusklineHost',root)}catch{saved=false}
     $('setup').close();render(next)
-    message(next.active?'Alerts are enabled. Try sending a test.':'Ready. Enable notifications on your phone.')
+    if(persist&&!saved)message('Your browser blocked saved sign-in. Install from the direct Worker address in Safari.',true)
+    else message((saved?'Device remembered. ':'')+(next.active?'Alerts are enabled. Try sending a test.':'Ready. Enable notifications on your phone.'))
   }catch(err){token='';$('problem').textContent=err.message}
   finally{busy=false;button()}
 }
@@ -234,7 +318,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token)ref
 window.addEventListener('offline',offline)
 window.addEventListener('online',()=>{if(token)refresh()})
 render(null)
-if(!hostPage){
+if(root){
   const connect=$('connect')
   connect.disabled=true
   $('enable').disabled=true

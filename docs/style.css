@@ -37,7 +37,23 @@ h2 svg{color:var(--orange)}
 .metric span{color:var(--orange);font-size:14px;font-weight:800}
 .dim,.foot,small,footer,.quiet{color:var(--muted);font-size:13px}
 small{display:block;margin-top:4px;line-height:1.45}
-#chart{display:block;width:100%;height:104px;margin:16px auto 6px;overflow:visible}
+#plot{position:relative;touch-action:pan-y;cursor:crosshair;height:115px;margin:6px 1px 7px;outline-offset:3px;user-select:none;-webkit-user-select:none}
+#plot:focus-visible{outline:2px solid var(--orange);border-radius:8px}
+#chart{display:block;width:100%;height:100%;overflow:visible}
+.chartTop{margin-top:11px;font-size:12px;color:#c4cad5;gap:6px;flex-wrap:wrap}
+#ranges{display:flex;gap:2px;background:#0d1016;border-radius:11px;padding:3px}
+#ranges button{min-height:32px;min-width:39px;border-radius:8px;font-size:13px;background:none;color:#c1c6d2}
+#ranges button[aria-pressed=true]{background:#482c20;color:#ffb080}
+#probe,#dot,#tooltip,#noReadings,#markers i{position:absolute;pointer-events:none}
+#probe{top:0;height:100%;width:1px;background:#ffd1b5a8}
+#dot,#markers i{border-radius:50%;top:0;transform:translate(-50%,-50%);background:#ffb27c;width:6px;height:6px}
+#dot{background:#fff0e6;box-shadow:0 0 0 3px var(--orange),0 0 0 8px #ff853e26;width:8px;height:8px}
+#tooltip{top:0;border-radius:10px;background:#101218;border:1px solid #ffffff36;box-shadow:0 5px 15px #0004;padding:8px 12px;white-space:nowrap;z-index:2}
+#tooltip b{display:block;color:#ffae7b;font-size:16px}
+#tooltip span{display:block;color:#dce0e9;font-size:12px;margin-top:2px}
+#noReadings{top:50%;left:50%;transform:translate(-50%,-50%);background:#1c1d24;color:var(--muted);font-size:13px;padding:5px 10px;text-align:center;white-space:nowrap}
+@media(pointer:coarse){#ranges button{min-height:44px;min-width:44px}}
+@media(max-width:365px){.chartTop{justify-content:flex-end}#bucket{margin-right:auto;font-size:11px}}
 .stats{margin:20px auto 0;padding-top:16px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr 1.1fr;color:var(--muted);font-size:13px}
 .stats>div+div{padding-left:14px;border-left:1px solid var(--line)}
 .stats strong{display:block;color:var(--ink);font-size:clamp(19px,5vw,27px);margin-top:4px;overflow-wrap:anywhere}
@@ -89,7 +105,7 @@ dialog a{display:block;margin-top:15px;color:#ffae7e;font-size:14px}
  .panel{padding:18px}
  .intro{margin-top:10px}
  .art{height:145px;width:60%}
- #chart{height:70px;margin-top:10px}
+ #plot{height:94px}
  .stats{margin-top:12px;padding-top:12px}
  .stats>div+div{padding-left:10px}
  .foot{font-size:11px}
