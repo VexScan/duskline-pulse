@@ -39,7 +39,8 @@ export function snapshot(s,now){
   const ccu=publicCCU?s.publicPlayers:connected
   return {ccu,lastBeat:s.lastBeat,live:bridge||publicCCU,bridge,source:bridge?'servers':publicCCU?'roblox':'waiting',
     lastSample:bridge?s.lastBeat:s.publicAt||s.lastBeat,
-    servers:Object.values(s.jobs).filter(j=>j.players>0).length,
+    servers:publicCCU?s.publicServers??null:Object.values(s.jobs).filter(j=>j.players>0).length,
+    partial:publicCCU&&s.publicPartial===true,
     samples:s.samples.filter(row=>now-row[0]<3600000),recent:s.recent,settings:s.settings,
     count:s.count,dayRobux:s.dayRobux,peak:s.peak}
 }
@@ -51,6 +52,8 @@ export function apply(s,e,now){
     if(e.type==='public'){
       if(current.bridge||!int(e.players,0,100000000)||now<=(s.publicAt||0))return
       s.publicAt=now;s.publicPlayers=e.players
+      s.publicServers=int(e.servers,0,1000000)?e.servers:null
+      s.publicPartial=!!e.partial
     }else{
       const prior=s.jobs[e.job]
       if(prior&&prior.seq>=e.seq)return

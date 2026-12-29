@@ -5,12 +5,32 @@ import {send,validSub,createKeys} from './push.js'
 const reply=(data,code=200)=>Response.json(data,{status:code,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 const error=(message,code=400)=>reply({error:message},code)
 const routes=['status','settings','subscribe','remove','test','ingest','remember','logout']
-const cookieName='__Host-duskline'
-const ttl=90*86400
-function sessionCookie(id=''){
-  return cookieName+'='+id+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+(id?ttl:0)
+const pagesOrigin='https://vexscan.github.io'
+const ttl=400*86400
+const sessionName=pages=>pages?'__Host-dusklinePages':'__Host-duskline'
+function sessionCookie(pages,id=''){
+  const policy=pages?'SameSite=None; Partitioned':'SameSite=Strict'
+  return sessionName(pages)+'='+id+'; Path=/; HttpOnly; Secure; '+policy+'; Max-Age='+(id?ttl:0)
 }
 const enc=new TextEncoder()
+const ranges=new Map([['1h',[60,1]],['12h',[720,3]],['1d',[1440,5]],['1w',[10080,30]]])
+const minute=60000
+async function publicServers(){
+  let cursor='',count=0
+  // Use occupied public instances only. No server IDs or player tokens are stored.
+  for(let page=0;page<5;page++){
+    const url=new URL('https://games.roblox.com/v1/games/123549480216251/servers/Public?sortOrder=Asc&excludeFullGames=false&limit=100')
+    if(cursor)url.searchParams.set('cursor',cursor)
+    const res=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(3500)})
+    if(!res.ok)throw Error('No public server list')
+    const body=await res.json()
+    if(!Array.isArray(body.data)||body.data.some(r=>!Number.isInteger(r.playing)))throw Error('Bad server list')
+    count+=body.data.filter(r=>r.playing>0).length
+    cursor=body.nextPageCursor
+    if(!cursor)return {servers:count,partial:false}
+  }
+  return {servers:count,partial:true}
+}
 async function hash(input){
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(input))),x=>x.toString(16).padStart(2,'0')).join('')
 }
@@ -24,7 +44,11 @@ export default {
     const url=new URL(req.url)
     if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(req)
     const origin=req.headers.get('Origin')
-    if(origin&&origin!==url.origin&&origin!=='https://vexscan.github.io')return error('Origin denied',403)
+    const pages=origin===pagesOrigin
+    if(origin&&origin!==url.origin&&!pages)return error('Origin denied',403)
+    const cookieName=sessionName(pages)
+    const cookie=origin&&req.headers.get('Cookie')?.split(';').map(c=>c.trim()).find(c=>c.startsWith(cookieName+'='))?.slice(cookieName.length+1)
+    let viaCookie=false
     const route=url.pathname.slice(5)
     const response=async()=>{
       if(req.method==='OPTIONS')return new Response(null,{status:204})
@@ -32,14 +56,14 @@ export default {
       const key=route==='ingest'?env.GAME_KEY:env.OWNER_KEY
       if(!key||key.length<24||env.GAME_KEY===env.OWNER_KEY)return error('Set distinct secrets of at least 24 characters in the Worker settings.',503)
       const provided=req.headers.get('Authorization')||''
-      const firstParty=origin===url.origin
       const authenticated=crypto.subtle.timingSafeEqual(enc.encode(await hash(provided)),enc.encode(await hash('Bearer '+key)))
-      const cookie=firstParty&&req.headers.get('Cookie')?.split(';').map(c=>c.trim()).find(c=>c.startsWith(cookieName+'='))?.slice(cookieName.length+1)
-      if((route==='remember'||route==='logout')&&!firstParty)return error('Use your private Pulse address to remember a device.',403)
+      if((route==='remember'||route==='logout')&&!origin)return error('A trusted browser origin is required.',403)
       const headers={}
+      if(pages)headers['X-Pages']='1'
       if(!authenticated){
         if(provided||route==='ingest'||route==='remember'||!cookie||!/^[a-f0-9-]{72}$/.test(cookie))return error('Check your owner key.',401)
-        headers['X-Session']=await hash(key+':'+cookie)
+        headers['X-Session']=await hash(key+':'+(pages?'pages:':'')+cookie)
+        viaCookie=true
       }
       if(!req.headers.get('Content-Type')?.startsWith('application/json')||Number(req.headers.get('Content-Length'))>6000)return error('Invalid body')
       const raw=await req.text()
@@ -53,9 +77,13 @@ export default {
     let res
     try{res=await response()}catch{res=error('Monitor temporarily unavailable.',503)}
     const out=new Response(res.body,res)
-    if(origin===url.origin&&(route==='logout'||(!req.headers.has('Authorization')&&res.status===401)))out.headers.set('Set-Cookie',sessionCookie())
+    if(origin&&req.method==='POST'&&cookie){
+      if(route==='logout'||(viaCookie&&res.status===401))out.headers.set('Set-Cookie',sessionCookie(pages))
+      else if(viaCookie&&route==='status'&&res.ok)out.headers.set('Set-Cookie',sessionCookie(pages,cookie))
+    }
     if(origin){
       out.headers.set('Access-Control-Allow-Origin',origin)
+      out.headers.set('Access-Control-Allow-Credentials','true')
       out.headers.set('Access-Control-Allow-Methods','POST, OPTIONS')
       out.headers.set('Access-Control-Allow-Headers','Authorization, Content-Type')
       out.headers.set('Vary','Origin')
@@ -73,29 +101,57 @@ export class Pulse extends DurableObject {
       this.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, value TEXT NOT NULL)')
       this.exec('CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, t INTEGER NOT NULL)')
       this.exec('CREATE TABLE IF NOT EXISTS pending (id TEXT PRIMARY KEY, data TEXT, tries INTEGER)')
+      this.exec('CREATE TABLE IF NOT EXISTS readings (span INTEGER, bucket INTEGER, peak INTEGER, observed INTEGER, PRIMARY KEY(span,bucket)) WITHOUT ROWID')
+      if(!this.load('historyV1')){
+        this.ctx.storage.transactionSync(()=>{
+          const now=Date.now()
+          for(const [t,v] of this.load('state')?.samples||[])if(t>=now-10080*minute)this.record(t,v)
+          this.store('historyV1',true)
+        })
+      }
       if(!this.load('keys'))this.store('keys',await createKeys())
     })
   }
   exec(sql,...args){return this.sql.exec(sql,...args).toArray()}
   store(k,v){this.exec('INSERT OR REPLACE INTO kv VALUES(?,?)',k,JSON.stringify(v))}
   load(k){return JSON.parse(this.exec('SELECT value FROM kv WHERE k=?',k)[0]?.value??'null')}
+  record(t,n){
+    for(const [duration,span] of ranges.values()){
+      const bucket=Math.floor(t/(minute*span))*minute*span
+      this.exec('INSERT INTO readings VALUES(?,?,?,?) ON CONFLICT(span,bucket) DO UPDATE SET peak=excluded.peak,observed=excluded.observed WHERE excluded.peak>readings.peak',span,bucket,n,t)
+      if(t-this.cleaned<3600000)continue
+      this.exec('DELETE FROM readings WHERE span=? AND bucket<?',span,bucket-duration*minute)
+    }
+    if(!this.cleaned||t-this.cleaned>=3600000)this.cleaned=t
+  }
+  history(requested,now){
+    const range=ranges.has(requested)?requested:'1h'
+    const [duration,span]=ranges.get(range)
+    const from=now-duration*minute
+    const points=this.exec('SELECT observed,peak FROM readings WHERE span=? AND bucket>=? AND observed>=? ORDER BY bucket',span,from-span*minute,from)
+    return {range,minutes:duration,bin:span,points:points.map(r=>[r.observed,r.peak])}
+  }
   async poll(){
     if(this.polling)return this.polling
     const now=Date.now(),s=this.load('state')||empty()
     if(snapshot(s,now).bridge||now-(s.publicAt||0)<48000||now-(this.lastAttempt||0)<15000)return
     this.lastAttempt=now
     this.polling=(async()=>{
-      const res=await fetch('https://games.roblox.com/v1/games?universeIds=10788984436',{
-        headers:{Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(5200)})
+      const [res,servers]=await Promise.all([
+        fetch('https://games.roblox.com/v1/games?universeIds=10788984436',{
+          headers:{Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(5200)}),
+        publicServers().catch(()=>({servers:null}))
+      ])
       if(!res.ok)throw Error('Roblox unavailable')
       const game=(await res.json()).data?.find(g=>g.id===10788984436)
       if(!Number.isSafeInteger(game?.playing)||game.playing<0)throw Error('Missing player total')
       const state=this.load('state')||empty(),time=Date.now()
       if(snapshot(state,time).bridge)return
-      const alert=apply(state,{type:'public',players:game.playing},time)
+      const alert=apply(state,{type:'public',players:game.playing,...servers},time)
       const phone=this.load('phone')
       this.ctx.storage.transactionSync(()=>{
         this.store('state',state)
+        this.record(time,game.playing)
         if(alert&&phone)this.exec('INSERT INTO pending VALUES(?,?,0)',alert.id,JSON.stringify(alert))
       })
       if(alert&&phone){
@@ -107,6 +163,7 @@ export class Pulse extends DurableObject {
   }
   async fetch(req){
     const route=new URL(req.url).pathname.slice(1), p=await req.json()
+    const pages=req.headers.get('X-Pages')==='1'
     const sid=req.headers.get('X-Session')
     const valid=()=>!sid||(this.load('sessions')||[]).some(s=>s.id===sid&&Date.now()<s.until)
     if(!valid())return error('Sign in again to connect this device.',401)
@@ -118,12 +175,21 @@ export class Pulse extends DurableObject {
       try{await this.poll()}catch{if(route==='poll')return error('No public sample',503)}
       if(route==='poll')return reply({ok:true})
       if(!valid())return error('Device signed out.',401)
+      if(sid&&route==='status'){
+        const all=this.load('sessions')||[]
+        const current=all.find(s=>s.id===sid)
+        // Extend the inactivity window, without writing on every dashboard poll.
+        if(current&&current.until<Date.now()+(ttl-86400)*1000){
+          current.until=Date.now()+ttl*1000
+          this.store('sessions',all)
+        }
+      }
     }
     let issued
     if(route==='remember'){
       issued=crypto.randomUUID()+crypto.randomUUID()
-      const id=await hash(this.env.OWNER_KEY+':'+issued)
-      const kept=(this.load('sessions')||[]).filter(s=>s.until>Date.now()).slice(-5)
+      const id=await hash(this.env.OWNER_KEY+':'+(pages?'pages:':'')+issued)
+      const kept=(this.load('sessions')||[]).filter(s=>s.until>Date.now()).sort((a,b)=>a.until-b.until).slice(-63)
       this.store('sessions',[...kept,{id,until:Date.now()+ttl*1000}])
     }
     if(route==='ingest'&&!validEvent(p))return error('Invalid event')
@@ -140,7 +206,9 @@ export class Pulse extends DurableObject {
             this.store('pruned',state.day)
           }
         }
+        const newBeat=p.type==='beat'&&(!state.jobs[p.job]||state.jobs[p.job].seq<p.seq||now-state.jobs[p.job].time>95000)
         alert=apply(state,p,now)
+        if(newBeat)this.record(now,snapshot(state,now).ccu)
         this.store('state',state)
         if(alert&&sub)this.exec('INSERT INTO pending VALUES(?,?,0)',alert.id,JSON.stringify(alert))
       })
@@ -165,9 +233,9 @@ export class Pulse extends DurableObject {
       if(status<200||status>299)return error('Push service declined the test. Reconnect this phone.',502)
     }
     const active=this.load('phone')
-    const result=reply({...snapshot(state,now),publicKey:keys.publicKey,gameConfigured:!!this.env.GAME_KEY&&this.env.GAME_KEY.length>=24,
+    const result=reply({...snapshot(state,now),history:this.history(p.range,now),publicKey:keys.publicKey,gameConfigured:!!this.env.GAME_KEY&&this.env.GAME_KEY.length>=24,
       active:!!active&&p.endpoint===active.endpoint,paired:!!active})
-    if(issued)result.headers.set('Set-Cookie',sessionCookie(issued))
+    if(issued)result.headers.set('Set-Cookie',sessionCookie(pages,issued))
     return result
   }
   drop(sub){
